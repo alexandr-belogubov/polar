@@ -1,0 +1,135 @@
+---
+title: "Refgrow Affiliates with Polar"
+sidebarTitle: "Refgrow (Affiliates)"
+---
+
+This guide explains how to connect [Refgrow](https://refgrow.com) to your
+Polar account so that subscriptions started by an affiliate are attributed and
+commissions are calculated automatically.
+
+## What is Refgrow?
+
+[Refgrow](https://refgrow.com) is affiliate and referral program software for
+SaaS and digital products. With Refgrow you can:
+
+- Embed the affiliate dashboard inside your own app, or use a hosted portal at
+  `yourname.refgrow.com` or your own domain
+- Set percentage or fixed commissions, per product and per affiliate, one-time
+  or recurring
+- Attribute a Polar subscription through a referral cookie, a referral code in
+  metadata, or a Polar discount code assigned to an affiliate
+- Pay affiliates through PayPal or Wise, or mark payouts by hand
+
+Pricing is per program, not per revenue: there is no transaction fee and no
+cap on affiliate revenue on any plan.
+
+## Integration Steps
+
+### 1. Connect Polar to Refgrow with an access token (recommended)
+
+Refgrow can create the webhook endpoint in your Polar organization for you:
+
+1. In your **Polar Dashboard**, go to [**Settings**](https://polar.sh/to/dashboard/settings), scroll to **Developers** and click **New token**
+2. Name it (for example "Refgrow"), set expiration to **No expiration**, and enable the scopes `organizations:read` and `webhooks:write`
+3. Click **Create token** and copy it
+4. In Refgrow, open your project, go to the **Integration** tab, choose **Polar** and paste the token
+
+Refgrow registers `https://refgrow.com/webhook/polar/{your-project-id}` as a
+RAW-format endpoint in Polar and stores the webhook secret itself. Nothing
+else to configure.
+
+### 2. Or add the webhook in Polar by hand
+
+If you would rather not hand over a token:
+
+1. In Refgrow's **Integration** tab, choose **Polar** and copy the webhook URL shown
+2. Go to [**Settings → Webhooks**](https://polar.sh/to/dashboard/settings/webhooks) in your Polar Dashboard and click **Add Endpoint**
+3. Paste the URL, choose **RAW** as the format, and enable:
+   - `subscription.created`
+   - `subscription.updated`
+   - `subscription.canceled`
+4. Click **Save**, copy the webhook **secret** Polar shows you, and paste it into the **Webhook secret** field in Refgrow
+
+`subscription.updated` is sent on every renewal, so recurring commissions
+are recorded from it; Refgrow verifies the signature on every event.
+
+### 3. Add the Refgrow tracking script to your website
+
+Add the tracking script to the `<head>` of every public page. It reads the
+referral code from the affiliate's link (`?ref=CODE` by default) and stores it
+in a first-party cookie:
+
+```html
+<script
+  src="https://scripts.refgrowcdn.com/latest.js"
+  data-project-id="YOUR_PROJECT_ID"
+  async
+  defer
+></script>
+```
+
+### 4. Pass the referral code to Polar
+
+Polar's webhook does not know which affiliate link the customer arrived
+through, so pass the code from the cookie when you create the checkout or
+subscription on your server. Refgrow reads it from the subscription metadata
+when the webhook arrives:
+
+```typescript
+const refCode = req.cookies.refgrow_ref_code; // set by the tracking script
+
+const checkout = await polar.checkouts.create({
+  // ...your checkout parameters
+  metadata: {
+    referral_code: refCode ?? null,
+  },
+});
+```
+
+The same `metadata.referral_code` field works when creating a subscription
+directly.
+
+If your customers sign up for an account before subscribing, you can also
+report the signup from the browser and let Refgrow match the later
+subscription by email:
+
+```javascript
+Refgrow(0, "signup", "customer@example.com");
+```
+
+### 5. Optional: attribute by discount code
+
+If you assign each affiliate a Polar discount code in Refgrow, a subscription
+that uses that code is attributed to the affiliate even when no referral code
+was passed. Commissions are calculated on the amount after the discount.
+
+## How It Works
+
+1. A visitor clicks an affiliate link and the tracking script sets the
+   `refgrow_ref_code` cookie
+2. Your server passes the code to Polar in the checkout metadata
+3. Polar sends `subscription.created` to Refgrow
+4. Refgrow attributes the subscription to the affiliate and records the
+   commission; each renewal arrives as `subscription.updated` and records a
+   recurring commission, and `subscription.canceled` stops them
+
+## Testing
+
+Use the [Polar sandbox](/integrate/sandbox) with the card `4242 4242 4242 4242`
+and a separate Refgrow project pointed at the sandbox webhook URL. Refgrow
+keeps a list of test cards for every supported provider at
+[refgrow.com/tools/polar-test-cards](https://refgrow.com/tools/polar-test-cards).
+
+## Troubleshooting
+
+- **Webhooks are rejected:** the signing secret in Refgrow does not match the
+  one Polar generated for this endpoint. Re-copy it from Polar and save it
+  again.
+- **Subscriptions arrive but no affiliate is credited:** the referral code is
+  not reaching Polar. Check that `metadata.referral_code` is set on the
+  checkout, or that a discount code assigned to the affiliate was used.
+- **Nothing arrives at all:** confirm the endpoint URL contains your Refgrow
+  project id and that the three subscription events are enabled.
+
+Refgrow's own documentation for this integration is at
+[refgrow.com/docs/polar](https://refgrow.com/docs/polar).
